@@ -44,7 +44,14 @@ if (issue !== null) {
 mkdirSync(out, { recursive: true });
 writeFileSync(join(out, 'board.json'), `${JSON.stringify({
   as_of: radar.as_of,
-  model: 'implied = TVL x category peer multiple (median mcap/TVL of live-token peers, shrunk to global) x momentum x age x breadth',
+  model: 'implied = TVL x size-adjusted category peer multiple (median mcap/TVL of live-token peers, shrunk to global, log-log size curve) x momentum x age x breadth; rank/implied intervals from 240 bootstrap replicates; farm verdict costed in $/hour',
+  coverage: {
+    universe: radar.universe,
+    live_peers: radar.live_peers,
+    ranked: radar.rows.length,
+    watchlist: radar.watchlist_size,
+  },
+  validation: radar.validation,
   rows: radar.rows,
 })}\n`);
 writeFileSync(join(out, 'data.js'), dataScript(radar));
@@ -80,6 +87,10 @@ const top = radar.rows[0]!;
 process.stdout.write(
   `token-launch-radar: ${radar.universe} protocols scanned, ${radar.rows.length} pre-token ranked ` +
   `(${radar.watchlist_size} watchlist covered), ${radar.live_peers} live peers priced the multiples\n` +
+  `token-launch-radar: held-out pricing ${radar.validation.pricing_within_3x_pct}% within 3x ` +
+  `(${radar.validation.pricing_folds}-fold CV, n=${radar.validation.pricing_n}), propensity AUC ` +
+  `${radar.validation.propensity_auc_cv} / Brier ${radar.validation.propensity_brier_cv}, ` +
+  `walk-forward AUC ${radar.validation.walkforward_auc}\n` +
   `token-launch-radar: #1 ${top.name} implied $${top.implied_value_usd.toLocaleString('en-US')} ` +
   `(TVL $${top.tvl_usd.toLocaleString('en-US')} x ${top.multiple} peer multiple)\n` +
   `token-launch-radar: wrote board.json, data.js, dashboard (${dash.length} files), ` +

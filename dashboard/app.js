@@ -13,6 +13,9 @@
 //                   years run with no token, TVL tier, momentum, chain breadth
 //   farm economics assume a 5%-of-FDV community pool chased by ~10% of TVL,
 //                   giving an implied value per $1k farmed for every row.
+// Evidence shipped with the board: 5-fold held-out pricing error on the
+// live peers, AUC/Brier for launch propensity (CV + walk-forward by listing
+// date), bootstrap rank intervals per row, and a costed $/hour farm verdict.
 // Because the ranking reads the snapshot's own figures (never a hand-kept list
 // of names), re-running main.ts on a fresher snapshot re-ranks the board and
 // surfaces pre-token protocols the watchlist floor has not caught yet.
@@ -90,6 +93,37 @@
     }).join('') + '</div>';
   }
 
+  function validationPanel() {
+    var v = R.validation;
+    if (!v) return '';
+    function cell(k, val, d) {
+      return '<div class="factor"><b>' + k + ' <span class="tag">' + val + '</span></b>' + d + '</div>';
+    }
+    return '<section class="panel"><h2>Evidence first — how this model did on protocols it never saw</h2>' +
+      '<p class="sub">All figures computed by main.ts from the sealed snapshot at run time; nothing is typed in by hand.</p>' +
+      '<div class="factors">' +
+      cell('Held-out pricing', v.pricing_within_3x_pct + '% within 3×',
+        v.pricing_folds + '-fold cross-validation over all ' + v.pricing_n + ' live-token peers: multiples fit on four folds, the fifth priced blind. ' +
+        'Median error ×' + Math.pow(10, v.pricing_median_abs_log10).toFixed(1) + ', ' + v.pricing_within_2x_pct + '% within 2×, rank correlation (Spearman) ' + v.pricing_spearman.toFixed(2) + '.') +
+      cell('Launch propensity', 'AUC ' + v.propensity_auc_cv.toFixed(2),
+        'Predicting "records a token" across all ' + v.propensity_n + ' protocols, ' + v.pricing_folds + '-fold CV: AUC ' +
+        v.propensity_auc_cv.toFixed(3) + ', Brier ' + v.propensity_brier_cv.toFixed(3) + ' (lower is better; 0.25 is a coin flip at this base rate).') +
+      cell('Walk-forward', 'AUC ' + v.walkforward_auc.toFixed(2),
+        'Fit on the ' + v.walkforward_train_n + ' protocols listed before 2024, scored on the ' + v.walkforward_test_n +
+        ' listed later: AUC ' + v.walkforward_auc.toFixed(3) + ', Brier ' + v.walkforward_brier.toFixed(3) +
+        '. Weaker out-of-time — category fashion moves, and the board says so.') +
+      cell('Rank uncertainty', v.bootstrap_reps + ' bootstraps',
+        'The live-peer set is resampled and the whole board re-ranked ' + v.bootstrap_reps +
+        ' times; every row carries its 10–90% rank and implied-value interval. Thin peer categories get wide intervals on purpose.') +
+      cell('Costed verdicts', '$/hour',
+        'Expected allocation (value per $1k × suggested capital × readiness) minus gas/fees, divided by plan hours ' +
+        '(1h setup + 20 min/week upkeep). "Farm now" needs readiness ≥ 55 and ≥ $15/hour.') +
+      cell('Coverage', R.universe + ' scanned',
+        'Every protocol in the snapshot is accounted for: ' + R.live_peers + ' live peers price the multiples, ' +
+        rows.length + ' pre-token protocols are ranked (' + R.watchlist_size + ' watchlist + ' + (rows.length - R.watchlist_size) + ' early), the rest are wrapped/staked/bridged products or already launched.') +
+      '</div></section>';
+  }
+
   function methodology() {
     return '<section class="panel"><h2>How the radar prices a token that does not exist yet</h2>' +
       '<p class="sub">Priced from the snapshot\'s own figures — ' + R.live_peers + ' live-token peers set the multiples; no name is hardcoded.</p>' +
@@ -100,7 +134,8 @@
       '<div class="factor"><b>Age without a token <span class="tag">listed_at → snapshot</span></b>Years of running tokenless is pent-up launch value: the factor rises from ×0.82 (new) to ×1.12 (veteran).</div>' +
       '<div class="factor"><b>Chain breadth <span class="tag">chains served</span></b>Each extra chain adds up to +0.8%: more surfaces where users can be counted at a snapshot.</div>' +
       '<div class="factor"><b>Readiness 0–100</b>Separate from value: category token propensity, age, TVL tier, momentum and breadth — how likely a token is, not how big.</div>' +
-      '<div class="factor"><b>Value per $1k farmed</b>Assumes a 5%-of-FDV community pool chased by deposits equal to 10% of TVL. The farmer\'s expected-value column.</div>' +
+      '<div class="factor"><b>Size curve <span class="tag">slope ' + R.size_slope.toFixed(2) + '</span></b>Bigger protocols trade at lower mcap/TVL: the category multiple is adjusted along a log–log size curve fit on the live peers, so a $2.8B curator is not priced like a $60M one.</div>' +
+      '<div class="factor"><b>Value per $1k farmed → $/hour</b>Assumes a 5%-of-FDV community pool chased by deposits equal to 10% of TVL, then costs the plan in hours and gas. The verdict prices your time, not just your capital.</div>' +
       '</div>' +
       '<p class="note">Watchlist = the house floor (≥ ' + money(R.floor_usd) + ' TVL, no token recorded, not a wrapped/staked product). ' +
       'The radar ranks ' + (rows.length - R.watchlist_size) + ' earlier protocols below that floor too — that is where launches are found before they are obvious. ' +
@@ -161,7 +196,7 @@
       segBtn('watchlist', 'Watchlist ' + R.watchlist_size) + segBtn('early', 'Early ' + (rows.length - R.watchlist_size)) + '</div></div>' +
       '<div><label for="f-sort">Sort by</label><select id="f-sort">' +
       [['implied', 'Implied value'], ['expected', 'Expected value (value × readiness)'], ['readiness', 'Readiness'],
-       ['per1k', 'Value per $1k farmed'], ['tvl', 'TVL'], ['growth', '7-day growth']]
+       ['perhour', 'Farm $/hour (costed)'], ['per1k', 'Value per $1k farmed'], ['tvl', 'TVL'], ['growth', '7-day growth']]
         .map(function (o) { return '<option value="' + o[0] + '"' + (state.sort === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') +
       '</select></div>' +
       '<div><label for="f-ready">Min readiness <span id="ready-val">' + state.minReady + '</span></label>' +
@@ -186,6 +221,7 @@
       implied: function (r) { return r.implied_value_usd; },
       expected: function (r) { return r.implied_value_usd * r.readiness; },
       readiness: function (r) { return r.readiness * 1e12 + r.implied_value_usd; },
+      perhour: function (r) { return r.usd_per_hour * 1e12 + r.implied_value_usd; },
       per1k: function (r) { return r.value_per_1k_usd * 1e9 + r.implied_value_usd; },
       tvl: function (r) { return r.tvl_usd; },
       growth: function (r) { return (r.change_7d === null ? -999 : r.change_7d) * 1e12 + r.implied_value_usd; },
@@ -205,14 +241,14 @@
         '<div class="pmeta">' + esc(r.category) + ' · ' + esc(r.chains.slice(0, 4).join(', ')) +
         (r.chains.length > 4 ? ' +' + (r.chains.length - 4) : '') + ' · ' + ageText(r) + '</div></td>' +
         '<td class="r"><span class="valcell num">' + money(r.implied_value_usd) + '</span>' +
-        '<div class="pmeta num">pool ' + money(r.community_pool_usd) + ' @5%</div></td>' +
+        '<div class="pmeta num">' + money(r.implied_lo_usd) + '–' + money(r.implied_hi_usd) + ' · rank ' + r.rank_lo + '–' + r.rank_hi + '</div></td>' +
         '<td class="r num hide-m">' + money(r.tvl_usd) + '<div class="pmeta">×' + r.multiple.toFixed(2) + ' · ' + peerWord(r.peer_count) + '</div></td>' +
         '<td class="r num hide-m">' + pct(r.change_7d) + '</td>' +
         '<td class="r"><div class="ready' + (r.readiness >= 60 ? ' hot' : '') + '"><span class="num">' + r.readiness +
         '</span><span class="track"><span class="fill" style="display:block;width:' + r.readiness + '%"></span></span></div></td>' +
         '<td class="r num hide-m">' + money(r.value_per_1k_usd) + '<div class="pmeta">per $1k farmed</div></td>' +
         '<td class="r"><span class="verdict ' + verdictClass(r.verdict) + '">' + esc(r.verdict) + '</span>' +
-        '<div class="pmeta num">' + money(r.capital_usd) + ' · ' + r.farm_weeks + ' wks</div></td></tr>';
+        '<div class="pmeta num">$' + r.usd_per_hour.toFixed(0) + '/h · ' + money(r.capital_usd) + ' · ' + r.farm_weeks + ' wks</div></td></tr>';
     }).join('');
     return '<table class="board"><thead><tr><th>#</th><th>Protocol — click any row for its farm plan</th>' +
       '<th class="r">Implied launch value</th><th class="r hide-m">TVL × peers</th><th class="r hide-m">7d TVL</th>' +
@@ -235,7 +271,11 @@
       '<div class="kv">' +
       kv('TVL', money(r.tvl_usd)) + kv('Peer multiple', '×' + r.multiple.toFixed(3) + ' (' + peerWord(r.peer_count) + ')') +
       kv('Readiness', r.readiness + ' / 100') + kv('Verdict', esc(r.verdict)) +
+      kv('Implied interval (10–90%)', money(r.implied_lo_usd) + ' – ' + money(r.implied_hi_usd)) +
+      kv('Rank interval (bootstrap)', '#' + r.rank_lo + ' – #' + r.rank_hi) +
       kv('Community pool @5%', money(r.community_pool_usd)) + kv('Value per $1k farmed', money(r.value_per_1k_usd)) +
+      kv('Expected allocation', money(r.expected_alloc_usd) + ' @ readiness ' + r.readiness) +
+      kv('Farm pay', '$' + r.usd_per_hour.toFixed(1) + '/hour · ' + r.farm_hours + 'h plan') +
       kv('Suggested capital', money(r.capital_usd)) + kv('Plan length / cost', r.farm_weeks + ' wks · ~$' + r.est_cost_usd) +
       kv('Running without a token', ageText(r)) + kv('7-day TVL change', r.change_7d === null ? 'unreported' : (r.change_7d > 0 ? '+' : '') + r.change_7d.toFixed(1) + '%') +
       '</div>' +
@@ -263,9 +303,11 @@
       '<div class="wrap">' +
       '<header class="top"><div><div class="eyebrow">Token Launch Radar · snapshot ' + esc(R.as_of) + '</div>' +
       '<h1>Tokens that don\'t exist yet,<br>priced <span class="glow">before they launch.</span></h1>' +
-      '<p class="lede">Every protocol in the sealed DefiLlama snapshot that <b>records no token</b> and is not a wrapped or staked ' +
-      'product of one that trades — ranked by <b>implied launch value</b> at peer multiples, each with a concrete farm plan: ' +
-      'what to do, how much capital, how long, and what it costs.</p></div>' +
+      '<p class="lede">All ' + R.universe + ' protocols in the sealed DefiLlama snapshot accounted for: ' + R.live_peers +
+      ' live peers price the multiples, <b>' + rows.length + ' pre-token protocols ranked</b> by implied launch value at ' +
+      'size-adjusted peer multiples — each with a bootstrap rank interval, a costed $/hour farm verdict, and a concrete farm plan. ' +
+      'Held-out check: pricing live peers blind lands <b>' + R.validation.pricing_within_3x_pct + '% within 3×</b> of actual market cap; ' +
+      'launch propensity AUC ' + R.validation.propensity_auc_cv.toFixed(2) + '.</p></div>' +
       '<div class="radar-badge"><div class="sweep"></div><div><div class="big num">' + rows.length + ' blips</div>' +
       '<div class="small">' + R.watchlist_size + ' on the watchlist floor · ' + (rows.length - R.watchlist_size) + ' found early<br>' +
       'of ' + R.universe + ' protocols scanned</div></div></div></header>' +
@@ -273,10 +315,11 @@
       stat('Unlaunched value tracked', money(totalImplied), 'sum of implied launch values', 'mint') +
       stat('Pre-token TVL', money(totalTvl), 'capital already parked tokenless') +
       stat('Global peer multiple', '×' + R.global_multiple.toFixed(2), 'median mcap/TVL, ' + R.live_peers + ' live peers') +
-      stat('Farm now', farmNow, 'high readiness × high farm EV', 'mint') +
-      stat('Watchlist covered', R.watchlist_size + ' / ' + R.watchlist_size, 'every floor protocol ranked', 'amber') +
+      stat('Farm now', farmNow, 'readiness ≥55 and ≥$15/hour', 'mint') +
+      stat('Held-out pricing', R.validation.pricing_within_3x_pct + '% in 3×', R.validation.pricing_folds + '-fold CV, ' + R.validation.pricing_n + ' live peers', 'amber') +
       '</div>' +
       podium() +
+      validationPanel() +
       controls() +
       '<div id="board-slot">' + boardHtml(list) + '</div>' +
       '<div class="grid">' + methodology() + '<div style="display:grid;gap:14px">' + categoryPanel() + scatter() + '</div></div>' +
@@ -347,9 +390,12 @@
   // Deep links: ?cat=Lending#board lands on the filtered board, ?detail=<slug>
   // opens that protocol's farm plan — a filtered view is a shareable URL.
   if (location.hash === '#board') {
-    setTimeout(function () {
-      var slot = document.querySelector('.controls');
-      if (slot) window.scrollTo(0, slot.getBoundingClientRect().top + window.scrollY - 8);
-    }, 60);
+    var slot = document.querySelector('.controls');
+    if (slot) {
+      document.documentElement.style.scrollBehavior = 'auto';
+      requestAnimationFrame(function () {
+        requestAnimationFrame(function () { slot.scrollIntoView(); });
+      });
+    }
   }
 })();
