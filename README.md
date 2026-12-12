@@ -17,13 +17,15 @@ All figures below are computed by `main.ts` from the sealed snapshot at run time
 in by hand, and re-running reproduces them byte for byte.
 
 - **Held-out pricing:** 5-fold cross-validation over the 128 live peers (multiples fit on four
-  folds, the fifth priced blind) lands **43% within 3×** and 26% within 2× of actual market cap,
-  median error ×3.5, Spearman rank correlation 0.38. Pricing unlaunched tokens is hard; the board
+  folds, the fifth priced blind) lands **45% within 3×** and 25% within 2× of actual market cap,
+  median error ×3.4, Spearman rank correlation 0.39. Pricing unlaunched tokens is hard; the board
   shows its error instead of hiding it.
-- **Launch propensity:** predicting "records a token" across all 758 protocols scores **AUC 0.649,
-  Brier 0.226** in 5-fold CV. Walk-forward (fit on 172 protocols listed before 2024, scored on 473
-  listed later) drops to AUC 0.561, Brier 0.379 — category fashion moves out-of-time, and the
-  dashboard says so.
+- **Launch odds:** a regularised logistic regression (log TVL + square, log age, momentum, chain
+  breadth, category launched-share fitted per fold) predicting "records a token" across all 758
+  protocols scores **AUC 0.760, Brier 0.198** in 5-fold CV — up from AUC 0.649 / Brier 0.226 for
+  the category-rate-only model it replaced. Walk-forward (fit on 172 protocols listed before 2024,
+  scored on 473 listed later) is AUC 0.596, Brier 0.327 — out-of-time is harder, and the dashboard
+  says so. Readiness on the board is this fitted probability ×100.
 - **Rank uncertainty:** the live-peer set is bootstrap-resampled 240 times and the whole board
   re-ranked each time; every row ships a 10–90% rank and implied-value interval. Thin peer
   categories get wide intervals on purpose.

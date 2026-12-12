@@ -9,7 +9,7 @@
 //                   category, winsorised and shrunk to the global median in
 //                   log space (n/(n+8) weight), so one outlier peer cannot
 //                   price a whole category
-//   readiness     = how likely a token is at all: category token propensity,
+//   readiness     = launch odds x100 from a regularised logistic regression
 //                   years run with no token, TVL tier, momentum, chain breadth
 //   farm economics assume a 5%-of-FDV community pool chased by ~10% of TVL,
 //                   giving an implied value per $1k farmed for every row.
@@ -133,7 +133,7 @@
       '<div class="factor"><b>Momentum <span class="tag">7-day TVL change</span></b>A protocol gaining TVL this week is gaining the users a launch would reward; ±40% weekly moves the value ±14%.</div>' +
       '<div class="factor"><b>Age without a token <span class="tag">listed_at → snapshot</span></b>Years of running tokenless is pent-up launch value: the factor rises from ×0.82 (new) to ×1.12 (veteran).</div>' +
       '<div class="factor"><b>Chain breadth <span class="tag">chains served</span></b>Each extra chain adds up to +0.8%: more surfaces where users can be counted at a snapshot.</div>' +
-      '<div class="factor"><b>Readiness 0–100</b>Separate from value: category token propensity, age, TVL tier, momentum and breadth — how likely a token is, not how big.</div>' +
+      '<div class="factor"><b>Readiness = launch odds ×100</b>Separate from value: a regularised logistic regression on log TVL, age, momentum, chain breadth and category launched-share — how likely a token is, not how big.</div>' +
       '<div class="factor"><b>Size curve <span class="tag">slope ' + R.size_slope.toFixed(2) + '</span></b>Bigger protocols trade at lower mcap/TVL: the category multiple is adjusted along a log–log size curve fit on the live peers, so a $2.8B curator is not priced like a $60M one.</div>' +
       '<div class="factor"><b>Value per $1k farmed → $/hour</b>Assumes a 5%-of-FDV community pool chased by deposits equal to 10% of TVL, then costs the plan in hours and gas. The verdict prices your time, not just your capital.</div>' +
       '</div>' +
@@ -286,7 +286,7 @@
       brow('× age, no token', (r.age_factor - 0.8) / 0.4, '×' + r.age_factor.toFixed(3)) +
       brow('× chain breadth', (r.breadth_factor - 0.95) / 0.15, '×' + r.breadth_factor.toFixed(3)) +
       '</div>' +
-      '<p class="note">Readiness blends category token propensity, age, TVL tier, momentum and breadth. ' +
+      '<p class="note">Readiness is the fitted launch-odds probability ×100 (logistic regression, held-out AUC shown above). ' +
       'Value per $1k assumes a 5%-of-FDV community pool and farmers parking ~10% of TVL — a planning yardstick, not a forecast.</p>' +
       '<h3>Farm plan — ' + money(r.capital_usd) + ', ' + r.farm_weeks + ' weeks, ~$' + r.est_cost_usd + ' all-in cost</h3>' +
       '<ol class="steps">' + r.farm_steps.map(function (s) { return '<li>' + esc(s) + '</li>'; }).join('') + '</ol>' +

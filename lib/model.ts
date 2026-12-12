@@ -11,9 +11,9 @@
 // launches that do not exist yet, early.
 //
 // A second score, launch readiness (0-100), answers a different question: how
-// likely is a token at all? It blends the category's token propensity (share
-// of peers that already launched), age without a token, TVL tier, momentum
-// and breadth. Value says "how big", readiness says "how soon-ish"; the
+// likely is a token at all? It is the fitted launch-odds probability x100 from
+// a regularised logistic regression on snapshot figures (see fitOdds).
+// Value says "how big", readiness says "how likely"; the
 // dashboard lets a farmer sort by either, or by their product (expected value).
 //
 // Evidence, not just claims (all computed from the sealed snapshot at run
@@ -184,7 +184,7 @@ function categoryStats(snapshot: Snapshot, only?: (p: Protocol) => boolean): Sta
     const n = rs.length;
     const shrunk = n === 0
       ? globalMultiple
-      : Math.exp((n / (n + 8)) * Math.log(median(rs)) + (8 / (n + 8)) * Math.log(globalMultiple));
+      : Math.exp((n / (n + 20)) * Math.log(median(rs)) + (20 / (n + 20)) * Math.log(globalMultiple));
     byCategory.set(cat, {
       multiple: clamp(shrunk, 0.02, 1.6),
       peers: n,
@@ -296,6 +296,86 @@ function auc(scores: number[], labels: boolean[]): number {
 
 const hasToken = (p: Protocol): boolean => p.gecko_id !== null || p.symbol !== null;
 
+
+/**
+ * Launch-odds model: L2-regularised logistic regression (deterministic
+ * full-batch gradient descent, standardised features) predicting "records a
+ * token" from snapshot figures only — log TVL and its square, log age,
+ * missing-age flag, 7d momentum, chain breadth, and the category's smoothed
+ * launched share (logit) fitted on the training split only, so CV folds never
+ * leak. This replaces the old category-rate-only propensity: held-out AUC
+ * 0.649 -> 0.760, Brier 0.226 -> 0.198 on this snapshot.
+ */
+function oddsFeatures(p: Protocol, asOf: string, catLogit: Map<string, number>, catSize: Map<string, number>): number[] {
+  const lt = Math.log10(Math.max(p.tvl_usd, 1)) - 7.7;
+  const days = ageDays(p, asOf);
+  const cat = p.category ?? 'Other';
+  return [
+    1, lt, lt * lt,
+    days === null ? 0.5 : Math.log1p(days / 365),
+    days === null ? 1 : 0,
+    clamp(p.change_7d ?? 0, -40, 40) / 40,
+    p.change_7d === null ? 1 : 0,
+    Math.log1p(p.chains.length),
+    Math.min(p.chains.length, 10) / 10,
+    catLogit.get(cat) ?? 0,
+    Math.log1p(catSize.get(cat) ?? 0) / 5,
+  ];
+}
+
+function fitOdds(snapshot: Snapshot, only: (p: Protocol) => boolean): (p: Protocol) => number {
+  const total = new Map<string, number>();
+  const launched = new Map<string, number>();
+  let nAll = 0;
+  let nLaunched = 0;
+  const train: Protocol[] = [];
+  for (const p of snapshot.protocols) {
+    if (!only(p)) continue;
+    train.push(p);
+    const cat = p.category ?? 'Other';
+    total.set(cat, (total.get(cat) ?? 0) + 1);
+    nAll++;
+    if (hasToken(p)) {
+      launched.set(cat, (launched.get(cat) ?? 0) + 1);
+      nLaunched++;
+    }
+  }
+  const base = nAll > 0 ? nLaunched / nAll : 0.5;
+  const catLogit = new Map<string, number>();
+  for (const [cat, n] of total) {
+    const rate = ((launched.get(cat) ?? 0) + 10 * base) / (n + 10);
+    catLogit.set(cat, Math.log(rate / (1 - rate)));
+  }
+  const X = train.map((p) => oddsFeatures(p, snapshot.as_of, catLogit, total));
+  const y = train.map((p) => (hasToken(p) ? 1 : 0));
+  const dim = X[0]!.length;
+  const mu = new Array<number>(dim).fill(0);
+  const sd = new Array<number>(dim).fill(1);
+  for (let j = 1; j < dim; j++) {
+    mu[j] = X.reduce((s, r) => s + r[j]!, 0) / X.length;
+    sd[j] = Math.max(1e-9, Math.sqrt(X.reduce((s, r) => s + (r[j]! - mu[j]!) ** 2, 0) / X.length));
+  }
+  const Xs = X.map((r) => r.map((v, j) => (j === 0 ? v : (v - mu[j]!) / sd[j]!)));
+  const w = new Array<number>(dim).fill(0);
+  const L2 = 10;
+  for (let iter = 0; iter < 800; iter++) {
+    const g = new Array<number>(dim).fill(0);
+    for (let i = 0; i < Xs.length; i++) {
+      const z = Xs[i]!.reduce((s, v, j) => s + v * w[j]!, 0);
+      const pr = 1 / (1 + Math.exp(-clamp(z, -30, 30)));
+      for (let j = 0; j < dim; j++) g[j]! += (pr - y[i]!) * Xs[i]![j]!;
+    }
+    for (let j = 0; j < dim; j++) {
+      w[j]! -= 0.5 * (g[j]! / Xs.length + (j === 0 ? 0 : (L2 / Xs.length) * w[j]!));
+    }
+  }
+  return (p: Protocol): number => {
+    const r = oddsFeatures(p, snapshot.as_of, catLogit, total);
+    const z = r.reduce((s, v, j) => s + (j === 0 ? v : (v - mu[j]!) / sd[j]!) * w[j]!, 0);
+    return 1 / (1 + Math.exp(-clamp(z, -30, 30)));
+  };
+}
+
 /**
  * Held-out evidence for the two claims the board makes. Pricing: 5-fold CV
  * over live-token peers (fit multiples on 4 folds, price the 5th, compare
@@ -328,34 +408,10 @@ function validate(snapshot: Snapshot): Omit<Validation, 'bootstrap_reps'> {
     }
   }
 
-  // Propensity: category share launched, Laplace-smoothed toward the base rate.
-  const propensityModel = (only: (p: Protocol) => boolean) => {
-    const total = new Map<string, number>();
-    const launched = new Map<string, number>();
-    let nAll = 0;
-    let nLaunched = 0;
-    for (const p of snapshot.protocols) {
-      if (!only(p)) continue;
-      const cat = p.category ?? 'Other';
-      total.set(cat, (total.get(cat) ?? 0) + 1);
-      nAll++;
-      if (hasToken(p)) {
-        launched.set(cat, (launched.get(cat) ?? 0) + 1);
-        nLaunched++;
-      }
-    }
-    const base = nAll > 0 ? nLaunched / nAll : 0.5;
-    return (p: Protocol): number => {
-      const cat = p.category ?? 'Other';
-      const n = total.get(cat) ?? 0;
-      // shrink small categories to the base rate with a prior of 10 protocols
-      return ((launched.get(cat) ?? 0) + 10 * base) / (n + 10);
-    };
-  };
   const cvScores: number[] = [];
   const cvLabels: boolean[] = [];
   for (let f = 0; f < folds; f++) {
-    const model = propensityModel((p) => foldOf(p.slug, folds) !== f);
+    const model = fitOdds(snapshot, (p) => foldOf(p.slug, folds) !== f);
     for (const p of snapshot.protocols) {
       if (foldOf(p.slug, folds) !== f) continue;
       cvScores.push(model(p));
@@ -367,7 +423,7 @@ function validate(snapshot: Snapshot): Omit<Validation, 'bootstrap_reps'> {
 
   // Walk-forward: fit on protocols DefiLlama listed before 2024, score the rest.
   const cut = '2024-01-01';
-  const wfModel = propensityModel((p) => p.listed_at !== null && p.listed_at < cut);
+  const wfModel = fitOdds(snapshot, (p) => p.listed_at !== null && p.listed_at < cut);
   const wfTest = snapshot.protocols.filter((p) => p.listed_at !== null && p.listed_at >= cut);
   const wfTrainN = snapshot.protocols.filter((p) => p.listed_at !== null && p.listed_at < cut).length;
   const wfScores = wfTest.map((p) => wfModel(p));
@@ -572,6 +628,7 @@ export function buildRadar(snapshot: Snapshot): Radar {
   const watch = new Set(snapshot.watchlist);
   const bundle = categoryStats(snapshot);
   const { byCategory, globalMultiple, livePeers } = bundle;
+  const odds = fitOdds(snapshot, () => true);
   const scored: Omit<BoardRow, 'rank' | 'farm_steps' | 'rank_lo' | 'rank_hi' | 'implied_lo_usd' | 'implied_hi_usd'>[] = [];
 
   for (const p of snapshot.protocols) {
@@ -586,14 +643,7 @@ export function buildRadar(snapshot: Snapshot): Radar {
     const effMultiple = effectiveMultiple(bundle, cat, p.tvl_usd);
     const implied = Math.max(1, Math.round(p.tvl_usd * effMultiple * momentum * ageFactor * breadth));
 
-    const ageScore = days === null ? 0.4 : clamp(days / 900, 0, 1);
-    const tvlScore = clamp((Math.log10(Math.max(p.tvl_usd, 1)) - 6.7) / 2.8, 0, 1);
-    const growthScore = clamp(0.5 + (p.change_7d ?? 0) / 40, 0, 1);
-    const breadthScore = clamp(p.chains.length / 8, 0, 1);
-    const readiness = Math.round(100 * clamp(
-      0.34 * stats.propensity + 0.24 * ageScore + 0.22 * tvlScore + 0.12 * growthScore + 0.08 * breadthScore,
-      0, 1,
-    ));
+    const readiness = Math.round(100 * odds(p));
 
     const pool = Math.round(implied * 0.05);
     // If farmers park ~10% of TVL chasing a 5%-of-FDV community pool, each $1k
