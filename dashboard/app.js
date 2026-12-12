@@ -9,7 +9,7 @@
 //                   category, winsorised and shrunk to the global median in
 //                   log space (n/(n+8) weight), so one outlier peer cannot
 //                   price a whole category
-//   readiness     = launch odds x100 from a regularised logistic regression
+//   readiness     = launch odds x100 from a logistic + extra-trees ensemble
 //                   years run with no token, TVL tier, momentum, chain breadth
 //   farm economics assume a 5%-of-FDV community pool chased by ~10% of TVL,
 //                   giving an implied value per $1k farmed for every row.
@@ -117,7 +117,7 @@
         ' times; every row carries its 10–90% rank and implied-value interval. Thin peer categories get wide intervals on purpose.') +
       cell('Costed verdicts', '$/hour',
         'Expected allocation (value per $1k × suggested capital × readiness) minus gas/fees, divided by plan hours ' +
-        '(1h setup + 20 min/week upkeep). "Farm now" needs readiness ≥ 55 and ≥ $15/hour.') +
+        '(1h setup + 20 min/week upkeep). "Farm now" needs readiness ≥ 28 and ≥ $10/hour.') +
       cell('Coverage', R.universe + ' scanned',
         'Every protocol in the snapshot is accounted for: ' + R.live_peers + ' live peers price the multiples, ' +
         rows.length + ' pre-token protocols are ranked (' + R.watchlist_size + ' watchlist + ' + (rows.length - R.watchlist_size) + ' early), the rest are wrapped/staked/bridged products or already launched.') +
@@ -133,7 +133,7 @@
       '<div class="factor"><b>Momentum <span class="tag">7-day TVL change</span></b>A protocol gaining TVL this week is gaining the users a launch would reward; ±40% weekly moves the value ±14%.</div>' +
       '<div class="factor"><b>Age without a token <span class="tag">listed_at → snapshot</span></b>Years of running tokenless is pent-up launch value: the factor rises from ×0.82 (new) to ×1.12 (veteran).</div>' +
       '<div class="factor"><b>Chain breadth <span class="tag">chains served</span></b>Each extra chain adds up to +0.8%: more surfaces where users can be counted at a snapshot.</div>' +
-      '<div class="factor"><b>Readiness = launch odds ×100</b>Separate from value: a regularised logistic regression on log TVL, age, momentum, chain breadth and category launched-share — how likely a token is, not how big.</div>' +
+      '<div class="factor"><b>Readiness = launch odds ×100</b>Separate from value: an ensemble of regularised logistic regression and an extra-trees forest on log TVL, age, momentum, chain breadth/rates, name shape and leave-one-out launched-share encodings (category, brand, chains) — how likely a token is, not how big.</div>' +
       '<div class="factor"><b>Size curve <span class="tag">slope ' + R.size_slope.toFixed(2) + '</span></b>Bigger protocols trade at lower mcap/TVL: the category multiple is adjusted along a log–log size curve fit on the live peers, so a $2.8B curator is not priced like a $60M one.</div>' +
       '<div class="factor"><b>Value per $1k farmed → $/hour</b>Assumes a 5%-of-FDV community pool chased by deposits equal to 10% of TVL, then costs the plan in hours and gas. The verdict prices your time, not just your capital.</div>' +
       '</div>' +
@@ -165,13 +165,13 @@
     var dots = rows.map(function (r) {
       var cx = pad + (Math.log10(r.tvl_usd) - x0) / (x1 - x0) * (W - pad - 10);
       var cy = H - pad - (Math.log10(r.implied_value_usd) - y0) / (y1 - y0) * (H - pad - 12);
-      var fill = r.readiness >= 60 ? '#2ee6a8' : r.readiness >= 45 ? '#ffb454' : '#5ec8ff';
+      var fill = r.readiness >= 28 ? '#2ee6a8' : r.readiness >= 18 ? '#ffb454' : '#5ec8ff';
       return '<circle cx="' + cx.toFixed(1) + '" cy="' + cy.toFixed(1) + '" r="' + (r.rank <= 3 ? 5 : 3) +
         '" fill="' + fill + '" fill-opacity="0.75"><title>' + esc(r.name) + ' — TVL ' + money(r.tvl_usd) +
         ', implied ' + money(r.implied_value_usd) + ', readiness ' + r.readiness + '</title></circle>';
     }).join('');
     return '<section class="panel"><h2>Size vs implied value</h2>' +
-      '<p class="sub">Each dot is a pre-token protocol (log–log). Green = readiness ≥ 60, amber ≥ 45. Dots above the diagonal crowd are priced rich by their peers.</p>' +
+      '<p class="sub">Each dot is a pre-token protocol (log–log). Green = readiness ≥ 28, amber ≥ 18. Dots above the diagonal crowd are priced rich by their peers.</p>' +
       '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="Scatter of TVL against implied value">' +
       '<line x1="' + pad + '" y1="' + (H - pad) + '" x2="' + (W - 10) + '" y2="' + (H - pad) + '" stroke="#27405f"/>' +
       '<line x1="' + pad + '" y1="8" x2="' + pad + '" y2="' + (H - pad) + '" stroke="#27405f"/>' + dots +
@@ -244,7 +244,7 @@
         '<div class="pmeta num">' + money(r.implied_lo_usd) + '–' + money(r.implied_hi_usd) + ' · rank ' + r.rank_lo + '–' + r.rank_hi + '</div></td>' +
         '<td class="r num hide-m">' + money(r.tvl_usd) + '<div class="pmeta">×' + r.multiple.toFixed(2) + ' · ' + peerWord(r.peer_count) + '</div></td>' +
         '<td class="r num hide-m">' + pct(r.change_7d) + '</td>' +
-        '<td class="r"><div class="ready' + (r.readiness >= 60 ? ' hot' : '') + '"><span class="num">' + r.readiness +
+        '<td class="r"><div class="ready' + (r.readiness >= 28 ? ' hot' : '') + '"><span class="num">' + r.readiness +
         '</span><span class="track"><span class="fill" style="display:block;width:' + r.readiness + '%"></span></span></div></td>' +
         '<td class="r num hide-m">' + money(r.value_per_1k_usd) + '<div class="pmeta">per $1k farmed</div></td>' +
         '<td class="r"><span class="verdict ' + verdictClass(r.verdict) + '">' + esc(r.verdict) + '</span>' +
@@ -286,7 +286,7 @@
       brow('× age, no token', (r.age_factor - 0.8) / 0.4, '×' + r.age_factor.toFixed(3)) +
       brow('× chain breadth', (r.breadth_factor - 0.95) / 0.15, '×' + r.breadth_factor.toFixed(3)) +
       '</div>' +
-      '<p class="note">Readiness is the fitted launch-odds probability ×100 (logistic regression, held-out AUC shown above). ' +
+      '<p class="note">Readiness is the fitted launch-odds probability ×100 (logistic + extra-trees ensemble, held-out AUC shown above). Pre-token rows score low in absolute terms because the snapshot label is "records a token today"; readiness ranks how launch-like a protocol looks versus launched peers. ' +
       'Value per $1k assumes a 5%-of-FDV community pool and farmers parking ~10% of TVL — a planning yardstick, not a forecast.</p>' +
       '<h3>Farm plan — ' + money(r.capital_usd) + ', ' + r.farm_weeks + ' weeks, ~$' + r.est_cost_usd + ' all-in cost</h3>' +
       '<ol class="steps">' + r.farm_steps.map(function (s) { return '<li>' + esc(s) + '</li>'; }).join('') + '</ol>' +
@@ -315,7 +315,7 @@
       stat('Unlaunched value tracked', money(totalImplied), 'sum of implied launch values', 'mint') +
       stat('Pre-token TVL', money(totalTvl), 'capital already parked tokenless') +
       stat('Global peer multiple', '×' + R.global_multiple.toFixed(2), 'median mcap/TVL, ' + R.live_peers + ' live peers') +
-      stat('Farm now', farmNow, 'readiness ≥55 and ≥$15/hour', 'mint') +
+      stat('Farm now', farmNow, 'readiness ≥28 and ≥$10/hour', 'mint') +
       stat('Held-out pricing', R.validation.pricing_within_3x_pct + '% in 3×', R.validation.pricing_folds + '-fold CV, ' + R.validation.pricing_n + ' live peers', 'amber') +
       '</div>' +
       podium() +

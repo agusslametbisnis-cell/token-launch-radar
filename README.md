@@ -20,18 +20,25 @@ in by hand, and re-running reproduces them byte for byte.
   folds, the fifth priced blind) lands **45% within 3×** and 25% within 2× of actual market cap,
   median error ×3.4, Spearman rank correlation 0.39. Pricing unlaunched tokens is hard; the board
   shows its error instead of hiding it.
-- **Launch odds:** a regularised logistic regression (log TVL + square, log age, momentum, chain
-  breadth, category launched-share fitted per fold) predicting "records a token" across all 758
-  protocols scores **AUC 0.760, Brier 0.198** in 5-fold CV — up from AUC 0.649 / Brier 0.226 for
-  the category-rate-only model it replaced. Walk-forward (fit on 172 protocols listed before 2024,
-  scored on 473 listed later) is AUC 0.596, Brier 0.327 — out-of-time is harder, and the dashboard
-  says so. Readiness on the board is this fitted probability ×100.
+- **Launch odds:** an ensemble of regularised logistic regression and an extra-trees forest
+  (200 trees, depth ≤ 12, both trained at run time on the snapshot, seeded) over log TVL, age,
+  momentum, chain breadth and chain launched-rates, name shape/keywords, category-relative TVL/age
+  rank, and smoothed launched-share encodings (category, brand, version-stripped name, first chain,
+  category × first chain). Training rows use **leave-one-out encodings**, so a protocol's own label
+  never appears in its own features. Predicting "records a token" across all 758 protocols scores
+  **AUC 0.839, Brier 0.163** in the same 5-fold CV — up from AUC 0.760 / Brier 0.198 for the plain
+  logistic model and 0.649 / 0.226 for category-rate only. Gradient boosting was tried and overfit
+  this small table (AUC 0.61–0.76 offline); the ensemble was stable across other fold seeds
+  (AUC 0.839–0.856). Walk-forward (fit on 172 protocols listed before 2024, scored on 473 listed
+  later) is AUC 0.629 — out-of-time is harder, and the dashboard says so. Readiness on the board is
+  this fitted probability ×100; pre-token rows score low in absolute terms because the label is
+  "records a token today", so readiness ranks how launch-like a protocol looks versus launched peers.
 - **Rank uncertainty:** the live-peer set is bootstrap-resampled 240 times and the whole board
   re-ranked each time; every row ships a 10–90% rank and implied-value interval. Thin peer
   categories get wide intervals on purpose.
 - **Costed verdicts:** expected allocation (value per $1k × suggested capital × readiness) minus
   gas/fees, divided by plan hours (1h setup + 20 min/week upkeep). "Farm now" requires readiness
-  ≥ 55 **and** ≥ $15/hour — 6 protocols clear both bars on this snapshot.
+  ≥ 28 **and** ≥ $10/hour — 2 protocols clear both bars, 5 more are "Farm steady" on this snapshot.
 
 ## The model
 
@@ -49,8 +56,8 @@ implied value = TVL × size-adjusted category peer multiple × momentum × age �
 - **Age** — years running with no token recorded is pent-up launch value (×0.82 new → ×1.12 veteran).
 - **Breadth** — chains served, up to +7.2%.
 
-A separate **readiness score (0–100)** blends category token propensity, age, TVL tier, momentum
-and breadth: value says how big, readiness says how likely. Farm economics assume a 5%-of-FDV
+A separate **readiness score (0–100)** is the launch-odds ensemble probability ×100: value says
+how big, readiness says how likely. Farm economics assume a 5%-of-FDV
 community pool chased by deposits of ~10% of TVL, giving an implied **value per $1k farmed** and,
 after costing time and gas, a **$/hour** figure for every row. Nothing is hardcoded by name —
 re-running on a fresher snapshot re-ranks the board, which is how the radar surfaces future
