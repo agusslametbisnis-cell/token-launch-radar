@@ -142,10 +142,10 @@ interface CategoryStats {
 }
 
 /**
- * Peer multiples from the snapshot's live-token protocols: median mcap/TVL per
+ * Peer multiples from the snapshot's live-token protocols: geometric-mean mcap/TVL per
  * category, winsorised to [0.01, 1.25] so one outlier (a lone peer at 3x TVL,
  * or a miscategorised oracle) cannot price a whole board, then shrunk toward
- * the global median in log space with weight n/(n+8): a category with a single
+ * the global median in log space with weight n/(n+50): a category with a single
  * peer mostly inherits the global multiple, a deep category keeps its own.
  */
 interface StatsBundle {
@@ -177,6 +177,7 @@ function categoryStats(snapshot: Snapshot, only?: (p: Protocol) => boolean): Sta
       all.push(r);
     }
   }
+  const geomean = (xs: number[]): number => Math.exp(xs.reduce((a, x) => a + Math.log(x), 0) / xs.length);
   const globalMultiple = all.length > 0 ? median(all) : 0.2;
   const byCategory = new Map<string, CategoryStats>();
   for (const [cat, total] of totals) {
@@ -184,7 +185,7 @@ function categoryStats(snapshot: Snapshot, only?: (p: Protocol) => boolean): Sta
     const n = rs.length;
     const shrunk = n === 0
       ? globalMultiple
-      : Math.exp((n / (n + 20)) * Math.log(median(rs)) + (20 / (n + 20)) * Math.log(globalMultiple));
+      : Math.exp((n / (n + 50)) * Math.log(geomean(rs)) + (50 / (n + 50)) * Math.log(globalMultiple));
     byCategory.set(cat, {
       multiple: clamp(shrunk, 0.02, 1.6),
       peers: n,
@@ -531,11 +532,11 @@ function fitOdds(snapshot: Snapshot, only: (p: Protocol) => boolean): (p: Protoc
     return 1 / (1 + Math.exp(-clamp(z, -30, 30)));
   };
 
-  // --- Extra-trees forest: 200 trees, depth <= 12, min leaf 2, sqrt(dim)
+  // --- Extra-trees forest: 500 trees, depth <= 12, min leaf 2, sqrt(dim)
   // random features per node with random thresholds, best Gini split wins.
   // Seeded PRNG (mulberry32, defined below) keeps runs byte-identical.
   const rand = mulberry32(0x0dd5);
-  const TREES = 200;
+  const TREES = 500;
   const MAX_DEPTH = 12;
   const MIN_LEAF = 2;
   const MTRY = Math.max(4, Math.round(Math.sqrt(dim)));

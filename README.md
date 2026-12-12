@@ -18,10 +18,10 @@ in by hand, and re-running reproduces them byte for byte.
 
 - **Held-out pricing:** 5-fold cross-validation over the 128 live peers (multiples fit on four
   folds, the fifth priced blind) lands **45% within 3×** and 25% within 2× of actual market cap,
-  median error ×3.4, Spearman rank correlation 0.39. Pricing unlaunched tokens is hard; the board
+  median error ×3.4, Spearman rank correlation 0.42. Pricing unlaunched tokens is hard; the board
   shows its error instead of hiding it.
 - **Launch odds:** an ensemble of regularised logistic regression and an extra-trees forest
-  (200 trees, depth ≤ 12, both trained at run time on the snapshot, seeded) over log TVL, age,
+  (500 trees, depth ≤ 12, both trained at run time on the snapshot, seeded) over log TVL, age,
   momentum, chain breadth and chain launched-rates, name shape/keywords, category-relative TVL/age
   rank, and smoothed launched-share encodings (category, brand, version-stripped name, first chain,
   category × first chain). Training rows use **leave-one-out encodings**, so a protocol's own label
@@ -30,7 +30,7 @@ in by hand, and re-running reproduces them byte for byte.
   logistic model and 0.649 / 0.226 for category-rate only. Gradient boosting was tried and overfit
   this small table (AUC 0.61–0.76 offline); the ensemble was stable across other fold seeds
   (AUC 0.839–0.856). Walk-forward (fit on 172 protocols listed before 2024, scored on 473 listed
-  later) is AUC 0.629 — out-of-time is harder, and the dashboard says so. Readiness on the board is
+  later) is AUC 0.633 — out-of-time is harder, and the dashboard says so. Readiness on the board is
   this fitted probability ×100; pre-token rows score low in absolute terms because the label is
   "records a token today", so readiness ranks how launch-like a protocol looks versus launched peers.
 - **Rank uncertainty:** the live-peer set is bootstrap-resampled 240 times and the whole board
@@ -46,8 +46,9 @@ in by hand, and re-running reproduces them byte for byte.
 implied value = TVL × size-adjusted category peer multiple × momentum × age × breadth
 ```
 
-- **Peer multiple** — median market-cap/TVL of live-token protocols in the same category in the
-  snapshot, shrunk toward the global median (×0.21) when a category has few peers. What the market
+- **Peer multiple** — geometric-mean market-cap/TVL of live-token protocols in the same category in the
+  snapshot (winsorised, log-space), shrunk hard toward the global median (×0.21, weight n/(n+50))
+  when a category has few peers — category medians alone were noisier in held-out CV. What the market
   already pays per TVL dollar for launched peers is the best price for an unlaunched one.
 - **Size curve** — bigger protocols trade at lower mcap/TVL: a log–log regression on the live peers
   (slope −0.29) adjusts the category multiple by TVL, so a $2.8B curator is not priced like a $60M
